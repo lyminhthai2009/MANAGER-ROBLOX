@@ -1,0 +1,21 @@
+# Rust / Tauri build outputs
+src-tauri/target/
+dist-artifacts/
+ci-no-updater.json
+
+# Temporary & OS files
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Sensitive local data & backups
+*.frieren-backup
+accounts.vault
+accounts.vault.*
+.env
+.env.*
+
+# Keep bundled native helper and Cargo.lock
+!src-tauri/resources/RobloxNative.exe
+!src-tauri/Cargo.lock
