@@ -52,6 +52,8 @@ pub struct PerfModeSnapshot {
     pub cpu_affinity_reserve_cores: bool,
     #[serde(default = "default_true")]
     pub equal_tab_mode: bool,
+    #[serde(default = "default_true")]
+    pub best_performance_cpu: bool,
     #[serde(default)]
     pub prior_fflags: HashMap<String, Option<serde_json::Value>>,
 }
@@ -273,7 +275,7 @@ pub struct AppSettings {
     // V2 Performance Governor & Anti-Overload
     #[serde(default)]
     pub anti_overload_mode: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub efficiency_mode: bool,
     #[serde(default = "default_bg_cpu_mode")]
     pub background_cpu_mode: String,
@@ -325,7 +327,7 @@ pub struct AppSettings {
     // V9 CPU Hard Cap, Hybrid E-Cores & Background GPU Saver
     #[serde(default = "default_bg_cpu_cap_percent")]
     pub bg_cpu_cap_percent: u32,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub prefer_e_cores_bg: bool,
     #[serde(default)]
     pub auto_minimize_bg_sec: u32,
@@ -343,6 +345,9 @@ pub struct AppSettings {
     pub play_fps_cap: u32,
     #[serde(default)]
     pub focus_minimize_others: bool,
+    // V10.1 Best Performance CPU (keep Roblox at High/Above Normal + disable EcoQoS)
+    #[serde(default = "default_true")]
+    pub best_performance_cpu: bool,
     // V6 Snapshot for clean restore when toggling Headless / Anti-Overload OFF
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perf_mode_snapshot: Option<PerfModeSnapshot>,
@@ -390,7 +395,7 @@ impl Default for AppSettings {
             reduced_motion: false,
             custom_install_path: String::new(),
             anti_overload_mode: false,
-            efficiency_mode: true,
+            efficiency_mode: false,
             background_cpu_mode: default_bg_cpu_mode(),
             cpu_affinity_reserve_cores: true,
             farm_fps_cap: default_farm_fps_cap(),
@@ -414,7 +419,7 @@ impl Default for AppSettings {
             ram_lock_enabled: false,
             ram_lock_mb: default_ram_lock_mb(),
             bg_cpu_cap_percent: default_bg_cpu_cap_percent(),
-            prefer_e_cores_bg: true,
+            prefer_e_cores_bg: false,
             auto_minimize_bg_sec: 0,
             equal_tab_mode: true,
             ram_mode: default_ram_mode(),
@@ -422,6 +427,7 @@ impl Default for AppSettings {
             play_ready_mode: true,
             play_fps_cap: default_play_fps_cap(),
             focus_minimize_others: false,
+            best_performance_cpu: true,
             perf_mode_snapshot: None,
         }
     }
@@ -757,7 +763,7 @@ fn default_tile_monitor() -> i32 {
     -1
 }
 fn default_bg_cpu_cap_percent() -> u32 {
-    15
+    0
 }
 fn default_graphics_level() -> u32 {
     3
@@ -787,7 +793,7 @@ fn default_motion_speed() -> f64 {
     1.0
 }
 fn default_bg_cpu_mode() -> String {
-    "efficiency".to_string()
+    "normal".to_string()
 }
 fn default_farm_fps_cap() -> u32 {
     15
@@ -854,8 +860,8 @@ mod tests {
         assert_eq!(s.ram_lock_mb, 200);
         assert_eq!(s.tile_mode, "auto");
         assert_eq!(s.tile_monitor, -1);
-        assert_eq!(s.bg_cpu_cap_percent, 15);
-        assert!(s.prefer_e_cores_bg);
+        assert_eq!(s.bg_cpu_cap_percent, 0);
+        assert!(!s.prefer_e_cores_bg);
         assert_eq!(s.auto_minimize_bg_sec, 0);
         assert!(s.equal_tab_mode);
         assert_eq!(s.ram_mode, "compression");
@@ -863,6 +869,9 @@ mod tests {
         assert!(s.play_ready_mode);
         assert_eq!(s.play_fps_cap, 60);
         assert!(!s.focus_minimize_others);
+        assert!(s.best_performance_cpu);
+        assert!(!s.efficiency_mode);
+        assert_eq!(s.background_cpu_mode, "normal");
     }
 
     #[test]

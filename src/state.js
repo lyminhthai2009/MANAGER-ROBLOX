@@ -40,8 +40,8 @@ export const DEFAULT_SETTINGS = {
   customInstallPath: '',
   // V2 Anti-Overload & Crash Watchdog defaults
   antiOverloadMode: false,
-  efficiencyMode: true,
-  backgroundCpuMode: 'efficiency',
+  efficiencyMode: false,
+  backgroundCpuMode: 'normal',
   cpuAffinityReserveCores: true,
   farmFpsCap: 15,
   ecoRamTrimSec: 20,
@@ -67,8 +67,8 @@ export const DEFAULT_SETTINGS = {
   ramLockMb: 200,
   // V9 Multi-Monitor Grid & CPU/GPU Spike Elimination
   tileMonitor: -1,
-  bgCpuCapPercent: 15,
-  preferECoresBg: true,
+  bgCpuCapPercent: 0,
+  preferECoresBg: false,
   autoMinimizeBgSec: 0,
   equalTabMode: true,
   // V10 SSD-Safe Windows Memory Compression, Loading/Hop Boost & Play-Ready Focus
@@ -77,6 +77,8 @@ export const DEFAULT_SETTINGS = {
   playReadyMode: true,
   playFpsCap: 60,
   focusMinimizeOthers: false,
+  // V10.1 Best Performance CPU (HighQoS, no EcoQoS throttling)
+  bestPerformanceCpu: true,
 };
 
 export const state = {

@@ -444,7 +444,7 @@ pub async fn launch_account(
         .write()
         .insert(account.id.clone(), instance.clone());
     if settings.loading_boost_enabled {
-        state.trigger_loading_boost(&account.id, 40);
+        state.trigger_loading_boost(&account.id, 60);
         governor::instant_boost_pid(state, &account.id, pid, true);
     }
     state.emit_instances();
@@ -468,7 +468,7 @@ pub async fn launch_account(
     };
     let acc_ram_limit = account.ram_limit_mb;
     tokio::spawn(async move {
-        if cpu_prio != "normal" {
+        if !settings.loading_boost_enabled && !settings.best_performance_cpu && cpu_prio != "normal" {
             sysstats::set_process_priority(pid, &cpu_prio);
         }
 

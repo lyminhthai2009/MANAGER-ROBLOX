@@ -438,6 +438,7 @@ pub async fn settings_save(
     patch: Value,
 ) -> Result<AppSettings, String> {
     let prev = state.settings.read().clone();
+    let patch_clone = patch.clone();
     let mut current_val = serde_json::to_value(&prev).map_err(|e| e.to_string())?;
     if let (Value::Object(base), Value::Object(updates)) = (&mut current_val, patch) {
         for (k, v) in updates {
@@ -446,6 +447,17 @@ pub async fn settings_save(
     }
     let mut next: AppSettings = serde_json::from_value(current_val)
         .map_err(|e| format!("Invalid settings patch: {e}"))?;
+    if let Value::Object(updates) = &patch_clone {
+        if updates.get("bestPerformanceCpu").and_then(|v| v.as_bool()) == Some(true) {
+            next.efficiency_mode = false;
+            next.anti_overload_mode = false;
+            if !prev.best_performance_cpu && next.bg_cpu_cap_percent > 0 {
+                next.bg_cpu_cap_percent = 0;
+            }
+        } else if updates.get("efficiencyMode").and_then(|v| v.as_bool()) == Some(true) {
+            next.best_performance_cpu = false;
+        }
+    }
     next.default_window_mode = normalize_window_mode(&next.default_window_mode).to_string();
     next.ram_lock_mb = next.ram_lock_mb.clamp(200, 400);
     next.ram_mode = normalize_ram_mode(&next.ram_mode).to_string();

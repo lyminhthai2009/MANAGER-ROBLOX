@@ -288,18 +288,18 @@ pub fn spawn_watchdog_services(state: Arc<AppState>) {
                         if watch_hop && prev_offset > 0 {
                             let now_ts = Utc::now().timestamp();
                             if detect_server_hop_start(&tail) && disconnect_reason.is_none() {
-                                st.trigger_loading_boost(&aid, 35);
+                                st.trigger_loading_boost(&aid, 45);
                                 governor::instant_boost_pid(&st, &aid, pid, true);
                                 st.push_log(
                                     "LAUNCH",
                                     "info",
-                                    format!("LOADING BOOST: Server hop / teleport detected for PID {pid}"),
+                                    format!("LOADING BOOST (HIGH CPU): Server hop / teleport detected for PID {pid}"),
                                     format!("accountId={aid}"),
                                 );
                             } else if detect_join_complete(&tail)
                                 && st.is_loading_boost(&aid, now_ts)
                             {
-                                st.finish_loading_boost_soon(&aid, 15);
+                                st.finish_loading_boost_soon(&aid, 25);
                             }
                         }
                     }

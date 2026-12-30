@@ -128,13 +128,15 @@ function renderAccountCard(acc, idx) {
         </span>
         ${
           inst
-            ? `<span class="badge ${inst.cpuPriority === 'loading' ? 'badge-gold' : inst.cpuPriority === 'playing' || inst.isForeground || inst.cpuPriority === 'efficiency' ? 'badge-running' : inst.cpuPriority === 'balanced' ? 'badge-accent' : ''}" data-inst-health="${escapeHtml(acc.id)}" title="${escapeHtml(inst.cpuPriority || 'normal')}">
+            ? `<span class="badge ${inst.cpuPriority === 'loading' ? 'badge-gold' : inst.cpuPriority === 'playing' || inst.cpuPriority === 'high_perf' || inst.isForeground || inst.cpuPriority === 'efficiency' ? 'badge-running' : inst.cpuPriority === 'balanced' ? 'badge-accent' : ''}" data-inst-health="${escapeHtml(acc.id)}" title="${escapeHtml(inst.cpuPriority || 'normal')}">
                  ${inst.cpuPriority === 'efficiency' && !inst.isForeground ? icon('leaf', 11) + ' ' : ''}
                  ${escapeHtml(
                    inst.cpuPriority === 'loading' || inst.boostState === 'loading'
                      ? t('accounts.healthLoading')
                      : inst.cpuPriority === 'playing'
                      ? t('accounts.healthPlaying')
+                     : inst.cpuPriority === 'high_perf'
+                     ? t('accounts.healthHighPerf', { ram: inst.ramMb || 0 })
                      : inst.cpuPriority === 'balanced'
                      ? t('accounts.healthBalanced', { ram: inst.ramMb || 0 })
                      : inst.isForeground
@@ -260,6 +262,14 @@ export function renderAccountsTab(container) {
           <span>${escapeHtml(t('accounts.antiAfk'))}</span>
           <span class="lb-switch" style="transform:scale(0.84);">
             <input type="checkbox" id="quick-antiafk" ${s.antiAfkEnabled ? 'checked' : ''} />
+            <span class="lb-switch-track"><span class="lb-switch-thumb"></span></span>
+          </span>
+        </label>
+        <label class="afk-pill ${s.bestPerformanceCpu !== false ? 'active-glow' : ''}" style="cursor:pointer;" title="${escapeHtml(t('settings.bestPerfCpuDesc'))}">
+          ${icon('zap', 14)}
+          <span>${escapeHtml(t('accounts.bestPerfQuick'))}</span>
+          <span class="lb-switch" style="transform:scale(0.84);">
+            <input type="checkbox" id="quick-best-perf" ${s.bestPerformanceCpu !== false ? 'checked' : ''} />
             <span class="lb-switch-track"><span class="lb-switch-thumb"></span></span>
           </span>
         </label>
@@ -416,12 +426,14 @@ export function patchAccountMetricsInPlace(deltas) {
       healthEl.title = prio;
       healthEl.classList.toggle('badge-gold', prio === 'loading' || boost === 'loading');
       healthEl.classList.toggle('badge-accent', prio === 'balanced');
-      healthEl.classList.toggle('badge-running', prio !== 'loading' && boost !== 'loading' && prio !== 'balanced' && (prio === 'playing' || isFg || prio === 'efficiency'));
+      healthEl.classList.toggle('badge-running', prio !== 'loading' && boost !== 'loading' && prio !== 'balanced' && (prio === 'playing' || prio === 'high_perf' || isFg || prio === 'efficiency'));
       const label =
         prio === 'loading' || boost === 'loading'
           ? t('accounts.healthLoading')
           : prio === 'playing'
           ? t('accounts.healthPlaying')
+          : prio === 'high_perf'
+          ? t('accounts.healthHighPerf', { ram: ramMb })
           : prio === 'balanced'
           ? t('accounts.healthBalanced', { ram: ramMb })
           : isFg
@@ -539,6 +551,19 @@ function bindAccountsEvents(container) {
     state.settings = await invoke('settings_save', { patch: { antiAfkEnabled } });
     notify('settings');
     showToast({ kind: 'info', title: t('accounts.antiAfk'), message: antiAfkEnabled ? 'ON' : 'OFF' });
+  });
+
+  // Quick Best Performance CPU Toggle
+  container.querySelector('#quick-best-perf')?.addEventListener('change', async (e) => {
+    const bestPerformanceCpu = e.target.checked;
+    state.settings = await invoke('settings_save', { patch: { bestPerformanceCpu } });
+    notify('settings');
+    renderAccountsTab(container);
+    showToast({
+      kind: bestPerformanceCpu ? 'success' : 'info',
+      title: t('accounts.bestPerfQuick'),
+      message: bestPerformanceCpu ? 'HIGH / Above Normal · EcoQoS OFF' : 'OFF',
+    });
   });
 
   // Quick Anti-Overload Toggle
@@ -888,6 +913,15 @@ function bindAccountsEvents(container) {
         </div>
         <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;">
           <div>
+            <div style="font-size:12.5px;font-weight:600;color:var(--accent);">${escapeHtml(t('settings.bestPerfCpuTitle'))}</div>
+          </div>
+          <span class="lb-switch">
+            <input type="checkbox" id="pop-best-perf" ${s.bestPerformanceCpu !== false ? 'checked' : ''} />
+            <span class="lb-switch-track"><span class="lb-switch-thumb"></span></span>
+          </span>
+        </label>
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;">
+          <div>
             <div style="font-size:12.5px;font-weight:600;color:var(--gold);">${escapeHtml(t('settings.loadingBoostTitle'))}</div>
           </div>
           <span class="lb-switch">
@@ -1012,6 +1046,11 @@ function bindAccountsEvents(container) {
         popRamSlider?.addEventListener('change', async () => {
           const targetMb = Number(popRamSlider.value);
           state.settings = await invoke('perf_set_ram_mode', { mode: state.settings.ramMode || 'compression', hardLockMb: targetMb });
+          notify('settings');
+          renderAccountsTab(container);
+        });
+        panel.querySelector('#pop-best-perf')?.addEventListener('change', async (ev) => {
+          state.settings = await invoke('settings_save', { patch: { bestPerformanceCpu: ev.target.checked } });
           notify('settings');
           renderAccountsTab(container);
         });

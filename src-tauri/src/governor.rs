@@ -57,6 +57,7 @@ pub fn capture_perf_snapshot(
         background_cpu_mode: settings.background_cpu_mode.clone(),
         cpu_affinity_reserve_cores: settings.cpu_affinity_reserve_cores,
         equal_tab_mode: settings.equal_tab_mode,
+        best_performance_cpu: settings.best_performance_cpu,
         prior_fflags,
     }
 }
@@ -81,6 +82,7 @@ pub fn restore_perf_snapshot(
         settings.background_cpu_mode = snap.background_cpu_mode;
         settings.cpu_affinity_reserve_cores = snap.cpu_affinity_reserve_cores;
         settings.equal_tab_mode = snap.equal_tab_mode;
+        settings.best_performance_cpu = snap.best_performance_cpu;
 
         for &key in MANAGED_FFLAG_KEYS {
             match snap.prior_fflags.get(key).and_then(|v| v.as_ref()) {
@@ -269,13 +271,15 @@ pub fn compute_equal_tab_cpu_cap(visible_count: usize, bg_cpu_cap_percent: u32) 
 }
 
 /// Pure scheduling decision per instance:
-/// 1. `is_loading_boost` -> `above_normal`, EcoQoS OFF, full cores, uncapped (fastest join / server hop).
-/// 2. Play-Ready active tab (`(is_fg || in_fg_grace) && !hidden && !minimized && play_ready_mode`)
+/// 1. `is_loading_boost` -> `high` (HIGH_PRIORITY_CLASS), EcoQoS OFF, full cores, uncapped (fastest server/script load).
+/// 2. `best_performance_cpu && !headless_mode` -> never throttle to EcoQoS/Idle or cap CPU!
+///    FG/grace gets `above_normal`, BG gets `above_normal` during first 90s then `normal`, full cores, uncapped.
+/// 3. Play-Ready active tab (`(is_fg || in_fg_grace) && !hidden && !minimized && play_ready_mode`)
 ///    -> `normal`, EcoQoS OFF, full cores, uncapped (instant full FPS when opening a tab).
-/// 3. Hidden/Minimized tabs -> full EcoQoS + E-Core/BG affinity + bgCpuCapPercent.
-/// 4. Visible tabs with `equal_tab_mode` ON -> identical priority (`below_normal`), EcoQoS OFF,
+/// 4. Hidden/Minimized tabs -> full EcoQoS + E-Core/BG affinity + bgCpuCapPercent.
+/// 5. Visible tabs with `equal_tab_mode` ON -> identical priority (`below_normal`), EcoQoS OFF,
 ///    shared P+E cores, equal fair-share Job CPU cap.
-/// 5. Classic asymmetric mode -> Foreground `normal`/uncapped; BG EcoQoS/E-core.
+/// 6. Classic asymmetric mode -> Foreground `normal`/uncapped; BG EcoQoS/E-core.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_instance_scheduling(
     settings: &AppSettings,
@@ -292,8 +296,27 @@ pub fn plan_instance_scheduling(
 ) -> InstanceSchedule {
     if is_loading_boost {
         return InstanceSchedule {
-            os_priority: "above_normal",
+            os_priority: "high",
             display_label: "loading",
+            eco_qos: false,
+            affinity_mask: Some(full_mask),
+            cpu_cap_percent: 0,
+        };
+    }
+
+    if settings.best_performance_cpu && !settings.headless_mode {
+        if (is_fg || in_fg_grace) && !hidden && !minimized {
+            return InstanceSchedule {
+                os_priority: "above_normal",
+                display_label: "playing",
+                eco_qos: false,
+                affinity_mask: Some(full_mask),
+                cpu_cap_percent: 0,
+            };
+        }
+        return InstanceSchedule {
+            os_priority: if uptime < 90 { "above_normal" } else { "normal" },
+            display_label: "high_perf",
             eco_qos: false,
             affinity_mask: Some(full_mask),
             cpu_cap_percent: 0,
@@ -398,10 +421,18 @@ pub fn plan_instance_scheduling(
 pub fn instant_boost_pid(state: &Arc<AppState>, account_id: &str, pid: u32, for_loading: bool) {
     let cores = sysstats::logical_cpu_count();
     let full_mask = sysstats::full_affinity_mask(cores);
+    let best_perf = state.settings.read().best_performance_cpu;
+    let target_prio = if for_loading {
+        "high"
+    } else if best_perf {
+        "above_normal"
+    } else {
+        "normal"
+    };
     let _ = sysstats::clear_working_set_cap(pid);
     sysstats::reset_soft_trim_state(pid);
     let _ = sysstats::set_process_efficiency_mode(pid, false);
-    let _ = sysstats::set_process_priority(pid, if for_loading { "above_normal" } else { "normal" });
+    let _ = sysstats::set_process_priority(pid, target_prio);
     let _ = sysstats::set_process_affinity(pid, full_mask);
     let _ = sysstats::apply_process_cpu_cap(pid, 0);
 
@@ -431,9 +462,12 @@ pub fn spawn_performance_governor(state: Arc<AppState>) {
         let mut prev_minimized: HashMap<u32, bool> = HashMap::new();
         let mut last_fg_at: HashMap<u32, Instant> = HashMap::new();
         let mut last_schedule: HashMap<u32, InstanceSchedule> = HashMap::new();
+        let mut reassert_ticks: u32 = 0;
 
         loop {
             interval.tick().await;
+            reassert_ticks = reassert_ticks.wrapping_add(1);
+            let force_reassert = reassert_ticks % 20 == 0;
             let instances_snapshot: Vec<(String, u32, bool, bool, i64)> = state
                 .instances
                 .read()
@@ -526,14 +560,17 @@ pub fn spawn_performance_governor(state: Arc<AppState>) {
                     in_fg_grace,
                 );
 
-                // Avoid redundant Win32 syscalls every 500ms unless the effective schedule changed
-                if last_schedule.get(&pid) != Some(&sched) {
+                // Avoid redundant Win32 syscalls every 500ms unless the effective schedule changed;
+                // periodically re-assert HighQoS (every ~10s) when best_performance_cpu/loading is active
+                // so Windows 11 cannot silently re-apply Efficiency Mode to minimized/occluded windows.
+                let need_reassert = force_reassert && (settings.best_performance_cpu || is_loading);
+                if last_schedule.get(&pid) != Some(&sched) || need_reassert {
                     let _ = sysstats::set_process_priority(pid, sched.os_priority);
                     let _ = sysstats::set_process_efficiency_mode(pid, sched.eco_qos);
                     if let Some(mask) = sched.affinity_mask {
                         let _ = sysstats::set_process_affinity(pid, mask);
                     }
-                    if is_loading || (!is_hard_lock && (is_fg || in_fg_grace)) {
+                    if is_loading || settings.best_performance_cpu || (!is_hard_lock && (is_fg || in_fg_grace)) {
                         let _ = sysstats::clear_working_set_cap(pid);
                     }
                     if let Err(err) = sysstats::apply_process_cpu_cap(pid, sched.cpu_cap_percent) {
@@ -572,9 +609,17 @@ pub fn spawn_performance_governor(state: Arc<AppState>) {
                 if let Some(inst) = state.instances.write().get_mut(&aid) {
                     let next_boost = if is_loading {
                         "loading"
-                    } else if (is_fg || in_fg_grace) && settings.play_ready_mode && !hidden && !minimized {
+                    } else if (is_fg || in_fg_grace) && (settings.play_ready_mode || settings.best_performance_cpu) && !hidden && !minimized {
                         "playing"
-                    } else if inst.boost_state == "loading" || inst.boost_state == "playing" {
+                    } else if sched.display_label == "high_perf"
+                        && inst.boost_state != "compressed"
+                        && inst.boost_state != "ssd_guard"
+                    {
+                        "high_perf"
+                    } else if inst.boost_state == "loading"
+                        || inst.boost_state == "playing"
+                        || (inst.boost_state == "high_perf" && sched.display_label != "high_perf")
+                    {
                         "normal"
                     } else {
                         inst.boost_state.as_str()
@@ -627,6 +672,7 @@ pub async fn set_anti_overload_mode(
                 farm_fps
             };
             s.anti_overload_mode = true;
+            s.best_performance_cpu = false;
             s.equal_tab_mode = false;
             s.graphics_auto = false;
             s.graphics_level = 1;
@@ -803,8 +849,10 @@ pub async fn set_headless_mode(
                 s.perf_mode_snapshot = Some(capture_perf_snapshot(&s, &existing_fflags));
             }
             s.headless_mode = true;
+            s.best_performance_cpu = false;
             s.equal_tab_mode = false;
             s.anti_overload_mode = true;
+            s.best_performance_cpu = false;
             s.equal_tab_mode = false;
             s.efficiency_mode = true;
             s.adaptive_cpu = true;
@@ -1053,6 +1101,7 @@ mod tests {
     #[test]
     fn equal_tab_mode_schedules_all_visible_tabs_identically_without_e_core_starvation() {
         let mut s = AppSettings::default();
+        s.best_performance_cpu = false;
         s.equal_tab_mode = true;
         s.play_ready_mode = false;
         s.efficiency_mode = true;
@@ -1075,11 +1124,31 @@ mod tests {
 
         // Loading / server-hop boost takes absolute top precedence even when minimized
         let loading = plan_instance_scheduling(&s, false, true, true, 60, 4, full_mask, shared_mask, e_core_mask, true, false);
-        assert_eq!(loading.os_priority, "above_normal");
+        assert_eq!(loading.os_priority, "high");
         assert_eq!(loading.display_label, "loading");
         assert!(!loading.eco_qos);
         assert_eq!(loading.affinity_mask, Some(full_mask));
         assert_eq!(loading.cpu_cap_percent, 0);
+
+        // Best Performance CPU mode keeps Roblox unthrottled (HighQoS, no EcoQoS, no CPU cap)
+        s.best_performance_cpu = true;
+        let bp_fg = plan_instance_scheduling(&s, true, false, false, 120, 4, full_mask, shared_mask, e_core_mask, false, false);
+        assert_eq!(bp_fg.os_priority, "above_normal");
+        assert_eq!(bp_fg.display_label, "playing");
+        assert!(!bp_fg.eco_qos);
+        assert_eq!(bp_fg.cpu_cap_percent, 0);
+        let bp_bg_early = plan_instance_scheduling(&s, false, true, true, 40, 4, full_mask, shared_mask, e_core_mask, false, false);
+        assert_eq!(bp_bg_early.os_priority, "above_normal");
+        assert_eq!(bp_bg_early.display_label, "high_perf");
+        assert!(!bp_bg_early.eco_qos);
+        assert_eq!(bp_bg_early.cpu_cap_percent, 0);
+        let bp_bg_steady = plan_instance_scheduling(&s, false, true, true, 120, 4, full_mask, shared_mask, e_core_mask, false, false);
+        assert_eq!(bp_bg_steady.os_priority, "normal");
+        assert_eq!(bp_bg_steady.display_label, "high_perf");
+        assert!(!bp_bg_steady.eco_qos);
+        assert_eq!(bp_bg_steady.affinity_mask, Some(full_mask));
+        assert_eq!(bp_bg_steady.cpu_cap_percent, 0);
+        s.best_performance_cpu = false;
 
         // Play-Ready focus gives full normal speed during foreground & 8s Alt-Tab grace
         s.play_ready_mode = true;

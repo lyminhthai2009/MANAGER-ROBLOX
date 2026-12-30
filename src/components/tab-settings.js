@@ -302,6 +302,7 @@ function renderPerformancePane(s) {
         </div>
       </div>
 
+      ${renderToggleRow('bestPerformanceCpu', t('settings.bestPerfCpuTitle'), t('settings.bestPerfCpuDesc'), s.bestPerformanceCpu !== false)}
       ${renderToggleRow('loadingBoostEnabled', t('settings.loadingBoostTitle'), t('settings.loadingBoostDesc'), s.loadingBoostEnabled !== false)}
       ${renderToggleRow('playReadyMode', t('settings.playReadyModeTitle'), t('settings.playReadyModeDesc'), s.playReadyMode !== false)}
 

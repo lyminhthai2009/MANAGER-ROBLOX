@@ -109,8 +109,8 @@ const mockDB = {
     reducedMotion: false,
     customInstallPath: '',
     antiOverloadMode: false,
-    efficiencyMode: true,
-    backgroundCpuMode: 'efficiency',
+    efficiencyMode: false,
+    backgroundCpuMode: 'normal',
     cpuAffinityReserveCores: true,
     farmFpsCap: 15,
     ecoRamTrimSec: 20,
@@ -134,14 +134,15 @@ const mockDB = {
     ramLockMb: 200,
     tileMonitor: -1,
     equalTabMode: true,
-    bgCpuCapPercent: 15,
-    preferECoresBg: true,
+    bgCpuCapPercent: 0,
+    preferECoresBg: false,
     autoMinimizeBgSec: 0,
     ramMode: 'compression',
     loadingBoostEnabled: true,
     playReadyMode: true,
     playFpsCap: 60,
     focusMinimizeOthers: false,
+    bestPerformanceCpu: true,
   },
   accounts: [
     {
@@ -449,9 +450,21 @@ async function mockInvoke(cmd, args = {}) {
 
     case 'settings_load':
       return { ...mockDB.settings };
-    case 'settings_save':
-      mockDB.settings = { ...mockDB.settings, ...(args.patch || {}) };
+    case 'settings_save': {
+      const prev = { ...mockDB.settings };
+      const patch = args.patch || {};
+      mockDB.settings = { ...mockDB.settings, ...patch };
+      if (patch.bestPerformanceCpu === true) {
+        mockDB.settings.efficiencyMode = false;
+        mockDB.settings.antiOverloadMode = false;
+        if (!prev.bestPerformanceCpu && mockDB.settings.bgCpuCapPercent > 0) {
+          mockDB.settings.bgCpuCapPercent = 0;
+        }
+      } else if (patch.efficiencyMode === true) {
+        mockDB.settings.bestPerformanceCpu = false;
+      }
       return { ...mockDB.settings };
+    }
 
     case 'accounts_load':
       return mockDB.accounts.map((a) => ({ ...a }));
